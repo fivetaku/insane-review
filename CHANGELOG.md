@@ -1,5 +1,9 @@
 # Changelog
 
+## Unreleased
+
+- 브릿지가 연 탭을 `~/.insane-review/tabs.json` 장부에 적고, 다음 실행 시작 때 주인 실행이 죽었거나(SIGKILL·크래시) idle TTL(기본 max(2시간, Pro 최대 대기×2), `INSANE_REVIEW_TAB_IDLE_TTL`)을 넘긴 탭을 CDP로 닫는다. 사용자가 직접 연 탭은 장부에 없어 건드리지 않는다. 출처 개념: ida-pro-mcp의 idb 세션 idle TTL.
+
 ## 0.8.0 — 2026-11-23
 - Codex에서도 같은 스킬로 동작. 환경 점검(`--ensure-env`)·온보딩·`--harvest` 회수 절차를 SKILL.md로 옮겨 커맨드가 없어도 스킬만으로 실행된다. 커맨드는 첫 실행 설정과 인자 전달만 맡는다.
 - Codex 질문 도구 순서·경로 처리를 `references/codex.md`에 정리. Claude Code 동작과 추론 강도 정책(기본 Pro, 명시값 우선)은 그대로다.

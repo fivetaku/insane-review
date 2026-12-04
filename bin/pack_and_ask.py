@@ -370,6 +370,97 @@ def pack_repo(target: Path, *, include: str | None, ignore: str | None,
 # ===========================================================================
 # 2) 브라우저(CDP) 준비 + fail-closed 검증
 # ===========================================================================
+# ── 브릿지 탭 수명 관리 (idle TTL) ──
+# 정상 종료·SIGTERM은 finally의 page.close()가 탭을 닫지만, SIGKILL·크래시로 죽은 실행의 탭은 남는다.
+# 브릿지가 연 탭을 장부(TAB_REGISTRY)에 적고, 다음 실행 시작 때 주인 프로세스가 죽었거나
+# idle_ttl을 넘긴 탭을 CDP /json/close로 닫는다(사용자가 직접 연 탭은 장부에 없으므로 건드리지 않음).
+TAB_REGISTRY = Path(os.environ.get(
+    "INSANE_REVIEW_TAB_REGISTRY", str(Path.home() / ".insane-review" / "tabs.json")))
+TAB_IDLE_TTL_SECS = int(os.environ.get("INSANE_REVIEW_TAB_IDLE_TTL", str(max(7200, 2 * PRO_MAX_WAIT_SECS))))
+
+
+def _pid_alive(pid: int) -> bool:
+    try:
+        os.kill(pid, 0)
+    except ProcessLookupError:
+        return False
+    except PermissionError:
+        return True
+    except (OSError, TypeError, ValueError):
+        return False
+    return True
+
+
+def _tabs_load(path: Path = None) -> list:
+    path = path or TAB_REGISTRY
+    try:
+        data = json.loads(path.read_text(encoding="utf-8"))
+        return data if isinstance(data, list) else []
+    except (OSError, ValueError):
+        return []
+
+
+def _tabs_save(entries: list, path: Path = None) -> None:
+    path = path or TAB_REGISTRY
+    try:
+        path.parent.mkdir(parents=True, exist_ok=True)
+        tmp = path.with_suffix(".tmp")
+        tmp.write_text(json.dumps(entries), encoding="utf-8")
+        os.replace(tmp, path)
+    except OSError:
+        pass
+
+
+def register_tab(target_id: str, path: Path = None, now: float = None) -> None:
+    if not target_id:
+        return
+    entries = [e for e in _tabs_load(path) if e.get("id") != target_id]
+    entries.append({"id": target_id, "pid": os.getpid(), "last_used": now or time.time(),
+                    "idle_ttl_sec": TAB_IDLE_TTL_SECS})
+    _tabs_save(entries, path)
+
+
+def unregister_tab(target_id: str, path: Path = None) -> None:
+    if target_id:
+        _tabs_save([e for e in _tabs_load(path) if e.get("id") != target_id], path)
+
+
+def _cdp_close_target(target_id: str, port: int = CDP_PORT) -> bool:
+    import urllib.request
+    try:
+        with urllib.request.urlopen(f"http://127.0.0.1:{port}/json/close/{target_id}", timeout=3) as r:
+            return r.status == 200
+    except Exception:
+        return False
+
+
+def sweep_stale_tabs(path: Path = None, now: float = None, closer=_cdp_close_target, alive=_pid_alive) -> list:
+    """주인 프로세스가 죽었거나 idle TTL이 지난 브릿지 탭을 닫고 장부에서 뺀다. 닫은 id 목록 반환."""
+    now = now or time.time()
+    keep, closed = [], []
+    for e in _tabs_load(path):
+        ttl = int(e.get("idle_ttl_sec") or TAB_IDLE_TTL_SECS)
+        stale = (not alive(e.get("pid"))) or (now - float(e.get("last_used") or 0) > ttl)
+        if stale and e.get("pid") != os.getpid():
+            closer(e.get("id"))  # 이미 닫힌 탭이면 실패해도 장부에서만 뺀다
+            closed.append(e.get("id"))
+        else:
+            keep.append(e)
+    if closed:
+        _tabs_save(keep, path)
+    return closed
+
+
+def _page_target_id(page) -> str | None:
+    try:
+        sess = page.context.new_cdp_session(page)
+        tid = sess.send("Target.getTargetInfo").get("targetInfo", {}).get("targetId")
+        sess.detach()
+        return tid
+    except Exception:
+        return None
+
+
 def is_port_open(port: int = CDP_PORT) -> bool:
     s = socket.socket(socket.AF_INET, socket.SOCK_STREAM)
     try:
@@ -2612,9 +2703,14 @@ def main():
                 ctx = pick_context(browser)
                 if ctx is None:
                     raise RuntimeError("브라우저 context 없음 (로그인된 Comet/Chrome 필요)")
+                swept = sweep_stale_tabs()
+                if swept:
+                    print(f"  🧹 지난 실행이 남긴 브릿지 탭 {len(swept)}개 정리(idle TTL·종료된 실행)")
                 page = ctx.new_page()
                 hide_browser_if_background()  # 새 탭 생성이 앱을 앞으로 끌어올리므로 즉시 재숨김
                 _guard_dialogs(ctx, page)
+                tab_id = _page_target_id(page)
+                register_tab(tab_id)
                 try:
                     if conv_url:
                         # ── 회수 경로(재전송 없음): 결속된 대화 URL로 가서 이어서/다시 대기 ──
@@ -2787,6 +2883,7 @@ def main():
                         page.close()
                     except Exception:
                         pass
+                    unregister_tab(tab_id)
             if response:
                 break
             print(f"  ⚠️  시도 {attempt}: 응답 비어있음")
