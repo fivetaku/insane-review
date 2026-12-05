@@ -1,5 +1,9 @@
 # Changelog
 
+## 0.9.1 — 2026-12-05
+
+- SKILL.md 근거 문구에서 gajae-code(gjc) 언급을 뺐다. 동작 변화 없음.
+
 ## 0.9.0 — 2026-12-04
 
 - 브릿지가 연 탭을 `~/.insane-review/tabs.json` 장부에 적고, 다음 실행 시작 때 주인 실행이 죽었거나(SIGKILL·크래시) idle TTL(기본 max(2시간, Pro 최대 대기×2), `INSANE_REVIEW_TAB_IDLE_TTL`)을 넘긴 탭을 CDP로 닫는다. 사용자가 직접 연 탭은 장부에 없어 건드리지 않는다. 출처 개념: ida-pro-mcp의 idb 세션 idle TTL.
