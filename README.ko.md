@@ -54,6 +54,28 @@ python3 bin/pack_and_ask.py --check-env --install
 
 ---
 
+## Claude Code 밖에서 쓰기 (CLI·MCP)
+
+같은 엔진을 PyPI 패키지로도 배포하므로 셸이나 MCP 호스트에서도 쓸 수 있다.
+
+```bash
+pipx install 'insane-review[mcp]'      # 또는 git: pipx install 'insane-review[mcp] @ git+https://github.com/fivetaku/insane-review'
+insane-review --check-env              # CLI: 인자를 엔진(bin/pack_and_ask.py)에 그대로 넘긴다
+insane-review --target src/auth --prompt "인증 흐름 리뷰해줘"
+```
+
+MCP 호스트(Claude Desktop, Cursor 등)에는 stdio 서버로 등록한다.
+
+```json
+{ "mcpServers": { "insane-review": { "command": "insane-review-mcp" } } }
+```
+
+Pro 답변은 몇 분씩 걸리므로 도구는 작업 방식이다. `insane_review_start(prompt, target?, include?, ignore?, model?, max_wait?, force_answer_after?)`가 `job_id`를 즉시 돌려주면, `insane_review_status(job_id)`(running/done/failed, 경과 시간, stderr 꼬리)로 확인하고 `insane_review_result(job_id)`로 답을 받는다. `insane_review_check_env()`는 빠진 것을 알려 준다. 동시 실행은 1개다(9222 브라우저 공유). 작업 상태는 `~/.insane-review/jobs/`(`INSANE_REVIEW_JOBS_DIR`로 변경)에 남아 서버를 다시 띄워도 회수된다. `model`을 주지 않으면 엔진 기본값을 쓴다.
+
+전제는 그대로다. `--remote-debugging-port=9222`로 띄운 브라우저에서 chatgpt.com에 로그인해 둬야 한다. 엔진은 wheel에 들어 있고 실행 중 아무것도 내려받지 않는다.
+
+제안(이슈 #2)과 참고 구현 [devswha/insane-review-mcp](https://github.com/devswha/insane-review-mcp)(MIT)을 준 [@devswha](https://github.com/devswha)에게 감사드린다. 도구 설계는 이 구현을 따랐다.
+
 ## 왜 insane-review?
 
 - **Pro를 부를 유일한 길** — API가 없다. 로그인된 웹 세션을 CDP로 모는 것이 유일한 브릿지이고, 구독료 외 비용은 0이다.

@@ -12,3 +12,12 @@ jobs:
       test-command: |
         python3 -m playwright install --with-deps chromium
         python3 -m unittest discover -s bin -p 'test_*.py'
+  mcp-tests:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+      - run: pip install -e '.[mcp,test]'
+      - run: pytest -n auto tests/mcp
