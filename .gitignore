@@ -8,3 +8,8 @@
 # 파이썬 캐시
 __pycache__/
 *.pyc
+
+# 빌드 산출물
+dist/
+*.egg-info/
+.pytest_cache/

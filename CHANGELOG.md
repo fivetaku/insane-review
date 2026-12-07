@@ -1,5 +1,13 @@
 # Changelog
 
+## 0.10.0 — 2026-12-07
+
+- Claude Code 밖(셸, MCP 호스트)에서도 쓸 수 있게 PyPI 패키지 `insane-review`를 추가했다(이슈 #2). 콘솔 스크립트 `insane-review`는 엔진 인자를 그대로 넘기고, `insane-review-mcp`는 stdio MCP 서버다(`pip install 'insane-review[mcp]'`).
+- MCP 도구는 작업 방식이다: `insane_review_start`가 job_id를 즉시 돌려주고, `insane_review_status`·`insane_review_result`로 회수한다. `insane_review_check_env`는 실패해도 서버를 죽이지 않고 할 일을 안내한다. 동시 실행은 1개, 상태는 `~/.insane-review/jobs/`(0700/0600, `INSANE_REVIEW_JOBS_DIR`)에 남아 서버를 다시 띄워도 회수된다.
+- 엔진 `bin/pack_and_ask.py`는 수정하지 않고 wheel에 그대로 포함한다. 원격 다운로드·고정 SHA 없음. 모델 고정값도 두지 않고 엔진 기본값에 맡긴다.
+- PyPI 배포 워크플로(Trusted Publishing, TestPyPI → PyPI)와 `tests/mcp` 테스트 job을 추가했다. 플러그인 구조(commands·skills·setup)는 그대로다.
+- 설계 출처: devswha/insane-review-mcp(MIT). 제안·참고 구현에 감사드린다.
+
 ## 0.9.1 — 2026-12-05
 
 - SKILL.md 근거 문구에서 gajae-code(gjc) 언급을 뺐다. 동작 변화 없음.

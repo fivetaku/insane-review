@@ -56,6 +56,28 @@ Or just say "have Pro review this" / "ask GPT Pro about this design" — Claude 
 
 ---
 
+## Using it outside Claude Code (CLI & MCP)
+
+The same engine ships as a PyPI package, so shells and MCP hosts can use it too.
+
+```bash
+pipx install 'insane-review[mcp]'      # or: pipx install 'insane-review[mcp] @ git+https://github.com/fivetaku/insane-review'
+insane-review --check-env              # CLI: arguments go straight to the engine (bin/pack_and_ask.py)
+insane-review --target src/auth --prompt "review the auth flow"
+```
+
+Register the stdio MCP server in your host, e.g. Claude Desktop / Cursor `mcpServers`:
+
+```json
+{ "mcpServers": { "insane-review": { "command": "insane-review-mcp" } } }
+```
+
+Tools are job-based because a Pro answer can take many minutes: `insane_review_start(prompt, target?, include?, ignore?, model?, max_wait?, force_answer_after?)` returns a `job_id` immediately; poll `insane_review_status(job_id)` (running / done / failed, elapsed time, stderr tail) and fetch the answer with `insane_review_result(job_id)`. `insane_review_check_env()` reports what is missing. One job runs at a time (the 9222 browser is shared). Job state lives in `~/.insane-review/jobs/` (override with `INSANE_REVIEW_JOBS_DIR`) and survives server restarts. Model selection is left to the engine default unless you pass `model`.
+
+Prerequisite is unchanged: a browser started with `--remote-debugging-port=9222` and logged into chatgpt.com. The engine is bundled in the wheel; nothing is downloaded at runtime.
+
+Thanks to [@devswha](https://github.com/devswha) for proposing this (issue #2) and for the reference implementation [devswha/insane-review-mcp](https://github.com/devswha/insane-review-mcp) (MIT), which the tool design follows.
+
 ## Why insane-review?
 
 - **The only way to reach Pro programmatically** — no API exists. A logged-in web session driven over CDP is the bridge, and it costs nothing beyond your subscription.

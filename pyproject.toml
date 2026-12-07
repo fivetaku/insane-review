@@ -1,0 +1,40 @@
+[build-system]
+requires = ["hatchling"]
+build-backend = "hatchling.build"
+
+[project]
+name = "insane-review"
+version = "0.10.0"
+description = "Ask GPT Pro (ChatGPT web) for code review from the shell or any MCP host. Wraps the insane-review engine (bin/pack_and_ask.py)."
+readme = "README.md"
+license = { text = "MIT" }
+requires-python = ">=3.10"
+authors = [{ name = "fivetaku", email = "noreply@users.noreply.github.com" }]
+keywords = ["chatgpt", "gpt-pro", "repomix", "mcp", "code-review"]
+# The engine imports these at runtime, so the CLI needs them even without MCP.
+dependencies = ["playwright", "pyperclip"]
+
+[project.optional-dependencies]
+mcp = ["mcp>=1.2"]
+test = ["pytest", "pytest-xdist"]
+
+[project.scripts]
+insane-review = "insane_review.cli:main"
+insane-review-mcp = "insane_review.mcp_server:main"
+
+[project.urls]
+Homepage = "https://github.com/fivetaku/insane-review"
+Issues = "https://github.com/fivetaku/insane-review/issues"
+
+[tool.hatch.build.targets.wheel]
+packages = ["src/insane_review"]
+
+# The engine ships inside the package; it is never downloaded.
+[tool.hatch.build.targets.wheel.force-include]
+"bin/pack_and_ask.py" = "insane_review/_engine/pack_and_ask.py"
+
+[tool.hatch.build.targets.sdist]
+include = ["src", "bin/pack_and_ask.py", "README.md", "LICENSE", "pyproject.toml", "tests/mcp"]
+
+[tool.pytest.ini_options]
+testpaths = ["tests/mcp"]

@@ -187,6 +187,10 @@ python3 bin/pack_and_ask.py --check-env --install
 
 ---
 
+## Using it outside Claude Code (CLI & MCP)
+
+`pipx install 'insane-review[mcp]'` gives you the `insane-review` CLI and the `insane-review-mcp` stdio server. See the [English README](README.md#using-it-outside-claude-code-cli--mcp).
+
 ## ライセンス
 
 MIT
