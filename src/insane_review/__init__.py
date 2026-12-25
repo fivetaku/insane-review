@@ -4,4 +4,4 @@ Design credit: the job-based MCP tool shape follows devswha/insane-review-mcp (M
 proposed in fivetaku/insane-review#2.
 """
 
-__version__ = "0.10.0"
+__version__ = "0.11.0"

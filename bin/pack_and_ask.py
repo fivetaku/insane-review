@@ -23,6 +23,7 @@ import os
 import platform
 import re
 import shutil
+import signal
 import socket
 import subprocess
 import sys
@@ -451,6 +452,45 @@ def sweep_stale_tabs(path: Path = None, now: float = None, closer=_cdp_close_tar
     return closed
 
 
+# 리뷰가 끝나면 브라우저 끄기(기본 꺼짐, --set-close-when-done on). 숨은 채로도 메모리와 CPU를 계속 쓰는데,
+# 로그인은 전용 프로필에 남으므로 다음 실행이 다시 켜면 된다.
+_IDLE_TAB_RE = re.compile(r"(about:blank|chrome://(newtab|new-tab-page)/?|https://chatgpt\.com/?)([?#].*)?")
+
+
+def _open_tab_urls(port: int = CDP_PORT) -> list | None:
+    try:
+        with urllib.request.urlopen(f"http://127.0.0.1:{port}/json/list", timeout=3) as r:
+            return [t.get("url") or "" for t in json.loads(r.read()) if t.get("type") == "page"]
+    except Exception:
+        return None
+
+
+def _cdp_close_browser() -> None:
+    with sync_playwright() as pw:
+        pw.chromium.connect_over_cdp(CDP_URL).new_browser_cdp_session().send("Browser.close")
+
+
+def close_browser_when_done(path: Path = None, urls=_open_tab_urls, closer=_cdp_close_browser, alive=_pid_alive) -> bool:
+    """설정이 켜져 있고 쓰는 곳이 없으면 전용 브라우저를 정상 종료한다. 껐으면 True."""
+    if not _load_config().get("close_when_done"):
+        return False
+    if any(e.get("pid") != os.getpid() and alive(e.get("pid")) for e in _tabs_load(path)):
+        return False  # 다른 실행이 쓰는 중
+    tabs = urls()
+    if tabs is None or not all(_IDLE_TAB_RE.fullmatch(u) for u in tabs):
+        return False  # 사용자가 연 다른 탭이 있다
+    try:
+        closer()
+    except Exception:
+        pass  # 브라우저가 닫히면서 연결이 끊겨 예외가 날 수 있다. 결과는 포트로 본다
+    for _ in range(20):
+        if not is_port_open():
+            print("  🔌 전용 브라우저 종료(다음 실행이 다시 켠다)")
+            return True
+        time.sleep(0.5)
+    return False
+
+
 def _page_target_id(page) -> str | None:
     try:
         sess = page.context.new_cdp_session(page)
@@ -659,6 +699,18 @@ def resolve_browser(name_or_path: str | None) -> tuple[str, str] | None:
     return bs[0] if bs else None
 
 
+def _profile_browser_pid(profile_dir: Path) -> int | None:
+    """이 프로필을 연 브라우저 본체의 PID(mac·linux). 크로미움이 프로필에 남기는 SingletonLock(호스트명-PID)을 읽고,
+    그 PID가 정말 이 프로필로 떴는지 명령줄로 확인한다. 확인되지 않으면 None."""
+    try:
+        pid = int(os.readlink(profile_dir / "SingletonLock").rsplit("-", 1)[1])
+        cmd = subprocess.run(["ps", "-o", "command=", "-p", str(pid)],
+                             capture_output=True, text=True, timeout=10).stdout.strip()
+    except (OSError, ValueError, IndexError, subprocess.SubprocessError):
+        return None
+    return pid if f"--user-data-dir={profile_dir} " in cmd + " " else None
+
+
 def _kill_profile_browsers(profile_dir: Path) -> None:
     """전용 프로필을 점유 중인 브라우저 프로세스를 정리(크로스플랫폼 best-effort).
     전용 프로필이라 종료해도 로그인 쿠키는 디스크에 보존된다 — 스테일 인스턴스가
@@ -673,7 +725,11 @@ def _kill_profile_browsers(profile_dir: Path) -> None:
             subprocess.run(["powershell", "-NoProfile", "-Command", ps],
                            capture_output=True, timeout=15)
         else:
-            subprocess.run(["pkill", "-f", target], capture_output=True, timeout=10)
+            # pkill -f <경로>는 쓰지 않는다. 이름이 이 프로필로 시작하는 다른 프로필(browser-profile-comet)과
+            # 명령줄에 경로가 적혔을 뿐인 다른 프로세스까지 끝낸다.
+            pid = _profile_browser_pid(profile_dir)
+            if pid:
+                os.kill(pid, signal.SIGTERM)
     except Exception:
         pass
 
@@ -800,6 +856,22 @@ def _cookie_state(ctx) -> tuple[str, str]:
     return (("ok" if exp > time.time() else "expired"), exp_s)
 
 
+def _finish_probe_tab(ctx, page, created: bool, login: str) -> None:
+    """점검에 쓴 탭을 정리한다. 로그인이 확인되지 않았으면 사용자가 그 탭에서 로그인하도록 남기고 장부에 적는다.
+    그래야 로그인이 확인된 다음 점검이나 실행이 닫는다. 사용자가 직접 연 탭은 건드리지 않는다."""
+    tab_id = _page_target_id(page)
+    if not created and tab_id not in {e.get("id") for e in _tabs_load()}:
+        return
+    if login != "ok":
+        register_tab(tab_id)
+        return
+    unregister_tab(tab_id)
+    if len(ctx.pages) > 1:
+        page.close()
+    else:
+        page.goto("about:blank")  # 마지막 탭을 닫으면 창째 닫힌다. 무거운 ChatGPT 화면만 내린다
+
+
 def probe_login() -> dict:
     """브라우저(CDP) up + playwright 있을 때 ChatGPT 로그인 상태를 확인.
     반환: {'login': 'ok'|'no'|'unknown', 'cookie': 'ok'|'expired'|'missing'|'unknown', 'cookie_exp': str}
@@ -851,13 +923,10 @@ def probe_login() -> dict:
                         time.sleep(0.5)
                     res["mode"] = "none" if m is None else (m or "unknown")
             finally:
-                # 로그인이 확인된(ok) 새 탭만 닫는다. no/unknown이면 사용자가 그 탭에서
-                # 로그인해야 하므로 남기고, 다음 점검이 위에서 재사용한다. 마지막 탭은 창째 닫히므로 두지 않는다.
-                if created and res["login"] == "ok" and len(ctx.pages) > 1:
-                    try:
-                        page.close()
-                    except Exception:
-                        pass
+                try:
+                    _finish_probe_tab(ctx, page, created, res["login"])
+                except Exception:
+                    pass
     except Exception:
         pass
     return res
@@ -2496,6 +2565,8 @@ def main():
     ap.add_argument("--set-launch-mode", default=None, choices=list(LAUNCH_MODES),
                     help="전용 브라우저 실행 방식을 config에 저장(최초 1회 선택). "
                          "foreground=창 뜨고 포커스 가져감 / background=창 뜨되 포커스 안 뺏음(mac) / headless=창 없음")
+    ap.add_argument("--set-close-when-done", default=None, choices=["on", "off"],
+                    help="리뷰를 회수한 뒤 전용 브라우저를 끌지 config에 저장(기본 off). 로그인은 프로필에 남고 다음 실행이 다시 켠다")
     ap.add_argument("--project", default=None,
                     help="채팅을 묶을 ChatGPT 프로젝트 이름(기본: 현재 폴더명). 폴더별로 채팅이 프로젝트 안에 정리됨")
     ap.add_argument("--no-project", action="store_true",
@@ -2550,6 +2621,11 @@ def main():
         if args.set_launch_mode == "headless":
             print("  주의: ChatGPT가 헤드리스를 차단하면 로그인·전송이 실패할 수 있다. "
                   "--check-env로 login=ok 확인 후 사용할 것.")
+        return 0
+
+    if args.set_close_when_done:
+        _save_config_key("close_when_done", args.set_close_when_done == "on")
+        print(f"CLOSE_WHEN_DONE {args.set_close_when_done} 저장됨 (~/.insane-review/config.json)")
         return 0
 
     if args.launch_browser is not None:
@@ -2697,6 +2773,8 @@ def main():
         if attempt > 1:
             print(f"  ↻ 재시도 {attempt - 1}/{args.retries} ...")
             time.sleep(3)
+            if not is_port_open():  # 다른 실행이 끝나며 브라우저를 껐거나 브라우저가 죽었다
+                ensure_browser(args.browser)
         try:
             with sync_playwright() as pw:
                 browser = connect_cdp(pw)
@@ -2890,6 +2968,9 @@ def main():
         except Exception as exc:
             print(f"  ⚠️  시도 {attempt} 실패: {str(exc)[:160]}")
 
+    if response:  # 실패했으면 사용자가 그 창을 봐야 할 수 있어 그대로 둔다
+        close_browser_when_done()
+
     if quota_hit:
         hint = (f"\n   결속 채팅: {conv_url}\n   한도 해제 후 회수 시도: pack_and_ask.py --harvest '{conv_url}'"
                 if conv_url else "")
@@ -2936,8 +3017,6 @@ def main():
 if __name__ == "__main__":
     # SIGTERM/SIGHUP(백그라운드 시간 제한·timeout·터미널 종료)도 finally의 page.close()를 거치게 한다.
     # 기본 동작은 finally 없이 즉사라 회수 탭이 남고, 다음 --harvest가 같은 채팅을 새 탭으로 또 연다(탭 중복).
-    import signal
-
     def _graceful_exit(signum, _frame):
         raise SystemExit(128 + signum)
 
