@@ -145,6 +145,7 @@ Output lands in the **current project's** `.insane-review/` folder (like kkirikk
 | `--council` | Council mode — response on stdout, logs on stderr |
 | `--compress` | tree-sitter skeleton only — **don't use for reviews** (drops function bodies) |
 | `--check-env` / `--install` | Diagnose / install the local toolchain |
+| `--set-close-when-done on` | Save a setting that quits the dedicated browser after a review is harvested (default `off`). The login stays in the profile and the next run starts the browser again |
 
 ---
 

@@ -143,6 +143,7 @@ pack 첨부 + 프롬프트  → 프롬프트가 입력창에 실제로 들어갔
 | `--council` | council 모드 — 응답만 stdout, 로그는 stderr |
 | `--compress` | tree-sitter 골격만 — **리뷰엔 쓰지 마라**(함수 본문 제거) |
 | `--check-env` / `--install` | 로컬 환경 점검 / 의존성 설치 |
+| `--set-close-when-done on` | 리뷰를 회수한 뒤 전용 브라우저 끄기를 저장(기본 `off`). 로그인은 남고 다음 실행이 다시 켠다 |
 
 ---
 
