@@ -118,8 +118,9 @@ class EffortUITests(unittest.TestCase):
         self.context.close()
 
     def load(self, html):
-        self.page.goto('about:blank')
-        self.page.set_content(html)
+        # 위의 500ms는 "없는 것을 빨리 아는" 시험을 위한 것이다. 화면을 여는 일은 느린 컴퓨터에서 더 걸린다
+        self.page.goto('about:blank', timeout=30000)
+        self.page.set_content(html, timeout=30000)
 
     def parse_cli(self, argv):
         original = argparse.ArgumentParser.parse_args

@@ -56,10 +56,10 @@ python3 bin/pack_and_ask.py --check-env --install
 
 ## Claude Code 밖에서 쓰기 (CLI·MCP)
 
-같은 엔진을 PyPI 패키지로도 배포하므로 셸이나 MCP 호스트에서도 쓸 수 있다.
+같은 엔진을 파이썬 패키지로도 쓸 수 있어 셸이나 MCP 호스트에서도 돌아간다. 아직 PyPI에는 올라가 있지 않으니 이 저장소 주소로 설치한다.
 
 ```bash
-pipx install 'insane-review[mcp]'      # 또는 git: pipx install 'insane-review[mcp] @ git+https://github.com/fivetaku/insane-review'
+pipx install 'insane-review[mcp] @ git+https://github.com/fivetaku/insane-review'
 insane-review --check-env              # CLI: 인자를 엔진(bin/pack_and_ask.py)에 그대로 넘긴다
 insane-review --target src/auth --prompt "인증 흐름 리뷰해줘"
 ```

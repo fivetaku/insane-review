@@ -58,10 +58,10 @@ Or just say "have Pro review this" / "ask GPT Pro about this design" — Claude 
 
 ## Using it outside Claude Code (CLI & MCP)
 
-The same engine ships as a PyPI package, so shells and MCP hosts can use it too.
+The same engine is also a Python package, so shells and MCP hosts can use it too. It is not on PyPI yet, so install it from this repository.
 
 ```bash
-pipx install 'insane-review[mcp]'      # or: pipx install 'insane-review[mcp] @ git+https://github.com/fivetaku/insane-review'
+pipx install 'insane-review[mcp] @ git+https://github.com/fivetaku/insane-review'
 insane-review --check-env              # CLI: arguments go straight to the engine (bin/pack_and_ask.py)
 insane-review --target src/auth --prompt "review the auth flow"
 ```

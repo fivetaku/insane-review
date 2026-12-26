@@ -2,6 +2,7 @@
 from __future__ import annotations
 
 import os
+import subprocess
 import sys
 
 from .engine import engine_path
@@ -12,7 +13,10 @@ def main() -> None:
         engine = engine_path()
     except FileNotFoundError as e:
         sys.exit(f"insane-review: {e}")
-    os.execv(sys.executable, [sys.executable, str(engine), *sys.argv[1:]])
+    cmd = [sys.executable, str(engine), *sys.argv[1:]]
+    if os.name == "nt":  # execv does not quote arguments there: --prompt "review the auth flow" would arrive as "review"
+        sys.exit(subprocess.call(cmd))
+    os.execv(sys.executable, cmd)
 
 
 if __name__ == "__main__":

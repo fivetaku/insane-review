@@ -1,6 +1,6 @@
 """stdio MCP server exposing insane-review as asynchronous jobs.
 
-Requires the optional extra: pip install 'insane-review[mcp]'. `mcp` is imported lazily.
+Requires the optional extra `mcp` (see README for the install command). `mcp` is imported lazily.
 """
 from __future__ import annotations
 
@@ -51,7 +51,7 @@ def main() -> None:
     try:
         server = build_server()
     except ImportError as e:
-        sys.exit(f"insane-review-mcp needs the MCP SDK ({e}); run: pip install 'insane-review[mcp]'")
+        sys.exit(f"insane-review-mcp needs the MCP SDK ({e}); run: pip install 'insane-review[mcp] @ git+https://github.com/fivetaku/insane-review'")
     server.run(transport="stdio")
 
 
