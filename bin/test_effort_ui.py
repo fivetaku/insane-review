@@ -93,6 +93,21 @@ def response_html(turn='0', uuid='answer-uuid', copy=True, label='복사', body=
 </div></div></div>{button}</div>'''
 
 
+def deep_turn_html(turn='0', copy=True, code=''):
+    """2026-12-27에 실제 화면에서 옮긴 모양: 답의 복사 단추가 답 묶음보다 다섯 층 위에 있다."""
+    button = ('<div data-markdown-copy="exclude"><div data-markdown-copy="exclude">'
+              '<button type="button" aria-label="복사">copy</button></div></div>') if copy else ''
+    return f'''<div data-virtualized-turn=""><div data-turn-key="t{turn}"><div data-content-search-turn-key="t{turn}"><div>
+<div data-talvt-turn-state="complete"><div data-turn-transcript="live">
+<div data-open="true"><div data-content-search-unit-key="t{turn}:0:user"><h4 data-conversation-role="user">내가 한 말:</h4>질문</div>
+<button aria-label="메시지 복사">user copy</button></div>
+<div data-open="true"><div data-transcript-key="assistant-item"><div>
+<div data-content-search-unit-key="t{turn}:2:assistant" data-chatgpt-search-message-ids="deep-{turn}">
+<h4 data-conversation-role="assistant">ChatGPT 답변:</h4><div data-chatgpt-selection-message-id="deep-{turn}">
+<div data-markdown-text-style="assistant-message">확인{code}</div></div></div>
+</div></div></div></div>{button}</div></div></div></div></div>'''
+
+
 class EffortUITests(unittest.TestCase):
     @classmethod
     def setUpClass(cls):
@@ -118,8 +133,9 @@ class EffortUITests(unittest.TestCase):
         self.context.close()
 
     def load(self, html):
-        self.page.goto('about:blank')
-        self.page.set_content(html)
+        # 위의 500ms는 "없는 것을 빨리 아는" 시험을 위한 것이다. 화면을 여는 일은 느린 컴퓨터에서 더 걸린다
+        self.page.goto('about:blank', timeout=30000)
+        self.page.set_content(html, timeout=30000)
 
     def parse_cli(self, argv):
         original = argparse.ArgumentParser.parse_args
@@ -168,6 +184,18 @@ class EffortUITests(unittest.TestCase):
                 self.assertIsNotNone(node)
                 self.assertTrue(review.turn_terminal(self.page, node))
                 self.assertEqual(review.node_copy_button(node).get_attribute('aria-label'), label)
+
+    def test_copy_button_five_levels_above_answer_is_found(self):
+        self.load(deep_turn_html(code='<pre><button aria-label="복사">code</button></pre>'))
+        node = review.new_assistant_node(self.page, set())
+        self.assertEqual(review.node_copy_button(node).inner_text(), 'copy')
+        self.assertTrue(review.turn_terminal(self.page, node))
+
+    def test_deep_turn_without_copy_does_not_borrow_another_turn(self):
+        self.load(deep_turn_html('0') + deep_turn_html('1', copy=False) + '<button aria-label="복사">outside</button>')
+        node = review.new_assistant_node(self.page, {'deep-0'})
+        self.assertIsNone(review.node_copy_button(node))
+        self.assertFalse(review.turn_terminal(self.page, node))
 
     def test_user_copy_and_ready_send_do_not_finish_new_assistant(self):
         self.load(response_html(copy=False) + '<button aria-label="보내기">send</button>')

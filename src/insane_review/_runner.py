@@ -1,7 +1,7 @@
 """Detached job runner: runs the engine, then records its exit code in <job_dir>/rc.
 
 Started by jobs.start() with start_new_session=True so it outlives the MCP server.
-Usage: python -m insane_review._runner <job_dir> <engine> [engine args...]
+Usage: python _runner.py <job_dir> <engine> [engine args...]
 """
 from __future__ import annotations
 
@@ -33,8 +33,9 @@ def main() -> int:
         except OSError:
             pass
 
-    for sig in (signal.SIGTERM, signal.SIGHUP):
-        signal.signal(sig, _forward)
+    for name in ("SIGTERM", "SIGHUP"):  # Windows has no SIGHUP
+        if hasattr(signal, name):
+            signal.signal(getattr(signal, name), _forward)
     rc = child.wait()
     _write_rc(job_dir, rc)
     return 0

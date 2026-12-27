@@ -80,11 +80,27 @@ def test_dead_pid_is_failed():
     assert jobs.start("x")["ok"]
 
 
+def test_finishing_between_the_two_looks_is_not_a_failure(monkeypatch):
+    """The runner writes rc and exits right after we looked for rc: that review is done, not dead."""
+    d = jobs.jobs_dir() / "race-1"
+    d.mkdir(mode=0o700)
+    (d / "meta.json").write_text(json.dumps({"job_id": "race-1", "pid": 1, "started_at": time.time()}))
+
+    def finishes_now(_pid):
+        (d / "rc").write_text("0")
+        return False
+
+    monkeypatch.setattr(jobs, "_pid_alive", finishes_now)
+    st = jobs.job_state("race-1")
+    assert st["state"] == "done" and st["rc"] == 0
+
+
 def test_unknown_and_traversal_job_ids():
     assert jobs.job_state("nope")["state"] == "unknown"
     assert jobs.job_state("../etc")["state"] == "unknown"
 
 
+@pytest.mark.skipif(os.name == "nt", reason="Windows has no POSIX permission bits")
 def test_permissions():
     r = jobs.start("secret prompt")
     wait_state(r["job_id"], "done")

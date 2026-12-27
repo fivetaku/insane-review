@@ -109,6 +109,24 @@ class ProbeTabTest(Base):
         self.assertIn(page, self.ctx.pages)
         self.assertEqual((page.url, self.ids()), (HOME_TAB, []))
 
+    def test_tab_of_another_live_run_is_left_alone(self):
+        FakePage(self.ctx, "newtab", "chrome://newtab/")
+        page = FakePage(self.ctx, "T1", "https://chatgpt.com/c/1")
+        entry = {"id": "T1", "pid": 4242}
+        review._tabs_save([entry], self.reg)
+        with patch.object(review, "_pid_alive", lambda pid: True):
+            for login in ("no", "unknown", "ok"):
+                review._finish_probe_tab(self.ctx, page, created=False, login=login)
+        self.assertIn(page, self.ctx.pages)
+        self.assertEqual((page.url, review._tabs_load()), ("https://chatgpt.com/c/1", [entry]))
+
+    def test_tab_left_for_login_survives_another_run_until_ttl(self):
+        review._finish_probe_tab(self.ctx, FakePage(self.ctx, "T1"), created=True, login="no")
+        with patch.object(review.os, "getpid", lambda: -1):
+            self.assertEqual(review.sweep_stale_tabs(closer=lambda i: True, alive=lambda pid: False), [])
+            late = review.time.time() + review.TAB_IDLE_TTL_SECS + 1
+            self.assertEqual(review.sweep_stale_tabs(now=late, closer=lambda i: True, alive=lambda pid: False), ["T1"])
+
     def test_last_tab_is_blanked_not_closed(self):
         page = FakePage(self.ctx, "T1")
         review._finish_probe_tab(self.ctx, page, created=True, login="ok")

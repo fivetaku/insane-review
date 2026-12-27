@@ -62,6 +62,20 @@ CONFIG_PATH = Path(os.environ.get(
 REPOMIX_VERSION = os.environ.get("INSANE_REVIEW_REPOMIX_VERSION", "1.15.0")
 REPOMIX_TIMEOUT = int(os.environ.get("INSANE_REVIEW_REPOMIX_TIMEOUT", "300"))
 
+
+def _which(name: str) -> str | None:
+    """PATH에 절대 경로로 적힌 폴더에서만 찾는다. shutil.which는 `./node_modules/.bin` 같은 상대 경로도 따르고
+    윈도우에서는 지금 폴더부터 뒤질 수 있어, 검토하려는 저장소에 든 npx를 진짜 npx 대신 실행하게 된다."""
+    nt = os.name == "nt"
+    exts = [e for e in os.environ.get("PATHEXT", ".COM;.EXE;.BAT;.CMD").split(";") if e] if nt else [""]
+    for d in os.environ.get("PATH", os.defpath).split(os.pathsep):
+        d = d.strip('"') if nt else d
+        for e in exts if os.path.isabs(d) else ():
+            p = os.path.join(d, name + e)
+            if os.path.isfile(p) and os.access(p, os.X_OK):
+                return p
+    return None
+
 CHATGPT_URL = "https://chatgpt.com/"
 
 
@@ -231,7 +245,8 @@ DEFAULT_PROMPT = (
 def pack_repo(target: Path, *, include: str | None, ignore: str | None,
               compress: bool, style: str, token_budget: int | None,
               out_path: Path, line_numbers: bool = True) -> tuple[Path, int | None]:
-    if shutil.which("npx") is None:
+    npx = _which("npx")  # 윈도우에는 npx.cmd만 있어 이름만으로는 못 띄운다
+    if npx is None:
         sys.exit("❌ npx가 없습니다. Node.js를 설치하세요.")
 
     # 시크릿 위생: 대상에 secretlint(보안검사)를 끄는 로컬 repomix 설정이 있으면 외부전송 전 중단(fail-closed)
@@ -260,12 +275,13 @@ def pack_repo(target: Path, *, include: str | None, ignore: str | None,
                    "removeComments": False, "removeEmptyLines": False},
         "security": {"enableSecurityCheck": True},
     }
+    out_path = out_path.resolve()  # 아래에서 다른 폴더에서 띄우므로 절대 경로로
     cfg_path = out_path.with_name(out_path.name + ".repomixcfg.json")
     try:
         cfg_path.write_text(json.dumps(hermetic_cfg), encoding="utf-8")
     except OSError:
         cfg_path = None
-    cmd = ["npx", "-y", spec, str(target), "-o", str(out_path), "--style", style]
+    cmd = [npx, "-y", spec, str(target), "-o", str(out_path), "--style", style]
     if cfg_path is not None:
         cmd += ["--config", str(cfg_path)]   # 외부 설정 차단(압축·보안·본문생략 강제)
     if line_numbers:
@@ -280,8 +296,11 @@ def pack_repo(target: Path, *, include: str | None, ignore: str | None,
         cmd += ["--token-budget", str(token_budget)]
 
     print(f"  $ {' '.join(cmd)}")
+    # npx는 지금 폴더와 그 위의 node_modules와 .npmrc를 본다. 검토할 저장소에 심어 둔 repomix가 돌지 않게 홈 폴더에서 띄운다
+    start = Path.home() if Path.home().is_dir() else Path(__file__).resolve().parent
     try:
-        proc = subprocess.run(cmd, capture_output=True, text=True, timeout=REPOMIX_TIMEOUT)
+        proc = subprocess.run(cmd, capture_output=True, text=True, timeout=REPOMIX_TIMEOUT, encoding="utf-8", errors="replace",
+                              cwd=start)
     except subprocess.TimeoutExpired:
         if cfg_path is not None:
             try:
@@ -380,8 +399,24 @@ TAB_REGISTRY = Path(os.environ.get(
 TAB_IDLE_TTL_SECS = int(os.environ.get("INSANE_REVIEW_TAB_IDLE_TTL", str(max(7200, 2 * PRO_MAX_WAIT_SECS))))
 
 
+def _pid_alive_win(pid: int) -> bool:
+    """윈도우의 os.kill(pid, 0)은 확인이 아니라 Ctrl+C를 보내는 일이라, 프로세스를 열어 끝났는지 본다."""
+    import ctypes
+    k32 = ctypes.WinDLL("kernel32", use_last_error=True)
+    k32.OpenProcess.restype = ctypes.c_void_p
+    handle = k32.OpenProcess(0x1000, False, int(pid))  # PROCESS_QUERY_LIMITED_INFORMATION
+    if not handle:
+        return ctypes.get_last_error() == 5  # 접근 거부 = 살아 있다
+    code = ctypes.c_ulong()
+    k32.GetExitCodeProcess(ctypes.c_void_p(handle), ctypes.byref(code))
+    k32.CloseHandle(ctypes.c_void_p(handle))
+    return code.value == 259  # STILL_ACTIVE
+
+
 def _pid_alive(pid: int) -> bool:
     try:
+        if os.name == "nt":
+            return _pid_alive_win(pid)
         os.kill(pid, 0)
     except ProcessLookupError:
         return False
@@ -412,12 +447,12 @@ def _tabs_save(entries: list, path: Path = None) -> None:
         pass
 
 
-def register_tab(target_id: str, path: Path = None, now: float = None) -> None:
+def register_tab(target_id: str, path: Path = None, now: float = None, login: bool = False) -> None:
     if not target_id:
         return
     entries = [e for e in _tabs_load(path) if e.get("id") != target_id]
     entries.append({"id": target_id, "pid": os.getpid(), "last_used": now or time.time(),
-                    "idle_ttl_sec": TAB_IDLE_TTL_SECS})
+                    "idle_ttl_sec": TAB_IDLE_TTL_SECS, **({"login": True} if login else {})})
     _tabs_save(entries, path)
 
 
@@ -441,7 +476,8 @@ def sweep_stale_tabs(path: Path = None, now: float = None, closer=_cdp_close_tar
     keep, closed = [], []
     for e in _tabs_load(path):
         ttl = int(e.get("idle_ttl_sec") or TAB_IDLE_TTL_SECS)
-        stale = (not alive(e.get("pid"))) or (now - float(e.get("last_used") or 0) > ttl)
+        # 로그인하라고 남긴 탭(login)은 점검이 끝나 주인이 없어도 사용자가 쓰는 중일 수 있어 TTL로만 닫는다
+        stale = (not e.get("login") and not alive(e.get("pid"))) or (now - float(e.get("last_used") or 0) > ttl)
         if stale and e.get("pid") != os.getpid():
             closer(e.get("id"))  # 이미 닫힌 탭이면 실패해도 장부에서만 뺀다
             closed.append(e.get("id"))
@@ -580,7 +616,7 @@ def detect_browsers() -> list[tuple[str, str]]:
         if name.lower() in seen:
             continue
         for c in cands:
-            p = c if os.path.isabs(c) else (shutil.which(c) or "")
+            p = c if os.path.isabs(c) else (_which(c) or "")
             if p and Path(p).exists():
                 found.append((name, p)); seen.add(name.lower())
                 break
@@ -858,12 +894,14 @@ def _cookie_state(ctx) -> tuple[str, str]:
 
 def _finish_probe_tab(ctx, page, created: bool, login: str) -> None:
     """점검에 쓴 탭을 정리한다. 로그인이 확인되지 않았으면 사용자가 그 탭에서 로그인하도록 남기고 장부에 적는다.
-    그래야 로그인이 확인된 다음 점검이나 실행이 닫는다. 사용자가 직접 연 탭은 건드리지 않는다."""
+    그래야 로그인이 확인된 다음 점검이 닫는다. 사용자가 직접 연 탭은 건드리지 않는다."""
     tab_id = _page_target_id(page)
-    if not created and tab_id not in {e.get("id") for e in _tabs_load()}:
-        return
+    if not created:
+        owner = next((e.get("pid") for e in _tabs_load() if e.get("id") == tab_id), None)
+        if owner is None or (owner != os.getpid() and _pid_alive(owner)):
+            return  # 사용자가 연 탭이거나, 지금 도는 다른 리뷰가 답을 기다리는 탭이다
     if login != "ok":
-        register_tab(tab_id)
+        register_tab(tab_id, login=True)
         return
     unregister_tab(tab_id)
     if len(ctx.pages) > 1:
@@ -939,7 +977,7 @@ def check_env(do_install: bool = False) -> int:
     print("=== insane-review 환경 점검 ===")
     ok, issues = [], []
 
-    npx, node = shutil.which("npx"), shutil.which("node")
+    npx, node = _which("npx"), _which("node")
     node_ok = bool(node and npx)
     if node_ok:
         ok.append("node/npx 있음")
@@ -952,7 +990,9 @@ def check_env(do_install: bool = False) -> int:
         for mod, pip in (("pyperclip", "pyperclip"), ("playwright", "playwright")):
             if not importlib.util.find_spec(mod):
                 print(f"  [--install] pip install {pip} ...")
-                subprocess.run([sys.executable, "-m", "pip", "install", pip])
+                # -m은 지금 폴더를 먼저 뒤진다 — 작업 폴더의 pip.py 대신 진짜 pip이 돌게 이 파일의 폴더에서 띄운다
+                subprocess.run([sys.executable, "-m", "pip", "install", pip],
+                               cwd=os.path.dirname(os.path.abspath(__file__)))
         importlib.invalidate_caches()
 
     deps_ok = True
@@ -1184,11 +1224,13 @@ def node_copy_button(node):
     # New UI shares an ancestor with the user turn. Only accept an exact assistant
     # copy action outside message/code content, in a scope containing this assistant
     # and no other assistant. Never climb to the conversation/document root.
+    # 2026-12 화면은 복사 단추가 답에서 5~6층 위에 있다. 턴 묶음이 있으면 그 묶음까지, 없으면 전처럼 4층까지만 오른다.
     try:
         wrapper = node.evaluate_handle('(n, sel) => n.closest(sel)', NEW_ASSISTANT_SELECTOR).as_element()
         if wrapper is not None:
             return wrapper.evaluate_handle('''(n, sel) => {
-              for (let p=n, depth=0; p && depth<=4; p=p.parentElement, depth++) {
+              const turn = n.closest('[data-content-search-turn-key], [data-turn-key]');
+              for (let p=n, depth=0; p && (turn ? turn.contains(p) : depth<=4); p=p.parentElement, depth++) {
                 if (p===document.body || p===document.documentElement) break;
                 const assistants = [...p.querySelectorAll(sel)];
                 if (p!==n && (assistants.length!==1 || assistants[0]!==n)) break;
@@ -1273,7 +1315,7 @@ def copy_assistant_node(node, expected: str | None = None) -> str | None:
             pyperclip.copy("__INSANE_REVIEW_SENTINEL__")
             btn.click(force=True)
             time.sleep(1)
-            txt = pyperclip.paste()
+            txt = pyperclip.paste().replace("\r\n", "\n")  # 윈도우 클립보드의 줄 끝. 그대로 저장하면 줄바꿈이 두 배가 된다
             if txt and txt != "__INSANE_REVIEW_SENTINEL__" and txt.strip() and clipboard_matches(txt, expected):
                 return txt
             time.sleep(0.5)
@@ -1843,7 +1885,7 @@ def clear_composer(page):
                 || document.querySelector('div[contenteditable=\\"true\\"]');
                 if (el) { el.focus(); } }"""
         )
-        page.keyboard.press("Meta+a")
+        page.keyboard.press("Meta+a" if sys.platform == "darwin" else "Control+a")
         page.keyboard.press("Backspace")
         time.sleep(0.2)
     except Exception:
@@ -2968,9 +3010,6 @@ def main():
         except Exception as exc:
             print(f"  ⚠️  시도 {attempt} 실패: {str(exc)[:160]}")
 
-    if response:  # 실패했으면 사용자가 그 창을 봐야 할 수 있어 그대로 둔다
-        close_browser_when_done()
-
     if quota_hit:
         hint = (f"\n   결속 채팅: {conv_url}\n   한도 해제 후 회수 시도: pack_and_ask.py --harvest '{conv_url}'"
                 if conv_url else "")
@@ -3012,17 +3051,21 @@ def main():
     else:
         print("─" * 50)
         print(response[:800] + ("\n...(생략)" if len(response) > 800 else ""))
+    close_browser_when_done()  # 답을 저장하고 내보낸 뒤에 끈다. 실패하면 위에서 끝나므로 사용자가 볼 창이 남는다
 
 
 if __name__ == "__main__":
+    for _s in (sys.stdin, sys.stdout, sys.stderr):  # 윈도우의 파이프 기본 글자 방식(cp949·cp1252)은 ✓·—·이모지나 한글에서 멈춘다
+        if hasattr(_s, "reconfigure"):
+            _s.reconfigure(encoding="utf-8", errors="replace")
     # SIGTERM/SIGHUP(백그라운드 시간 제한·timeout·터미널 종료)도 finally의 page.close()를 거치게 한다.
     # 기본 동작은 finally 없이 즉사라 회수 탭이 남고, 다음 --harvest가 같은 채팅을 새 탭으로 또 연다(탭 중복).
     def _graceful_exit(signum, _frame):
         raise SystemExit(128 + signum)
 
-    for _sig in (signal.SIGTERM, signal.SIGHUP):
+    for _name in ("SIGTERM", "SIGHUP"):  # 윈도우 파이썬에는 SIGHUP이 없다
         try:
-            signal.signal(_sig, _graceful_exit)
+            signal.signal(getattr(signal, _name), _graceful_exit)
         except (ValueError, OSError, AttributeError):
             pass
     main()

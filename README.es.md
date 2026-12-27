@@ -189,7 +189,7 @@ La automatización de la interfaz web no está avalada por los ToS de OpenAI, y 
 
 ## Using it outside Claude Code (CLI & MCP)
 
-`pipx install 'insane-review[mcp]'` gives you the `insane-review` CLI and the `insane-review-mcp` stdio server. See the [English README](README.md#using-it-outside-claude-code-cli--mcp).
+`pipx install 'insane-review[mcp] @ git+https://github.com/fivetaku/insane-review'` gives you the `insane-review` CLI and the `insane-review-mcp` stdio server. See the [English README](README.md#using-it-outside-claude-code-cli--mcp).
 
 ## Licencia
 
